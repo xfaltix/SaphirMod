@@ -37,6 +37,17 @@
       <nav id="topnav" class="topnav"></nav>
     </div>
     <div class="right nodrag">
+      <span id="updwrap">
+        <button id="updbtn" class="hbtn hide" title="Update verfügbar"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><i class="upddot"></i></button>
+        <div id="updpop" class="hide">
+          <div class="upd-head"><b>Neue Version verfügbar</b><span id="upd-ver"></span></div>
+          <p id="upd-cur" class="upd-cur"></p>
+          <p id="upd-notes" class="upd-notes hide"></p>
+          <div class="upd-barwrap hide" id="upd-barwrap"><div id="upd-bar"></div></div>
+          <p id="upd-txt" class="upd-txt"></p>
+          <div class="upd-row"><button id="upd-later" class="chip btn sm">Später</button><button id="upd-now" class="chip play sm">Jetzt aktualisieren</button></div>
+        </div>
+      </span>
       <button id="setbtn" class="hbtn" title="Einstellungen" data-go="settings"><svg viewBox="0 0 24 24"><path d="M12 15.2a3.2 3.2 0 100-6.4 3.2 3.2 0 000 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 000-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 00-2.6-1.5L14 2.4h-4l-.4 2.5A7.5 7.5 0 007 6.4l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 000 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 002.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 002.6-1.5l2.4.9 2-3.4z"/></svg></button>
       <button id="fbtn" class="hbtn" title="Freunde"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 5a3.5 3.5 0 010 6.5M18 14.5c2.2.7 3.5 2.6 3.5 5.5"/></svg></button>
       <button id="runchip" class="chip sm btn" title="Laufende Instanzen (Rechtsklick: alle beenden)"><i class="dot"></i><span>Keine Instanz</span></button>
@@ -126,6 +137,27 @@
   </div>
 </div>
 
+<div id="mh3modal" class="hide">
+  <div class="dlg">
+    <h2>MH3 updaten</h2>
+    <p class="hint">Mods und FancyMenu werden von mods.lachscloud.de synchronisiert.</p>
+    <div class="lbl">Variante</div>
+    <div class="seg" id="mh3-variant">
+      <button data-mh3variant="highend" class="on">Highend</button>
+      <button data-mh3variant="lowend">Lowend</button>
+    </div>
+    <div id="mh3-progress" class="hide" style="margin-top:12px">
+      <p class="hint" id="mh3-status">…</p>
+      <div class="progress" style="height:8px;background:rgba(255,255,255,.1);border-radius:4px;overflow:hidden"><div id="mh3-bar" style="height:100%;width:0%;background:#4ade80;transition:width .2s"></div></div>
+      <div id="mh3-log" style="margin-top:8px;max-height:160px;overflow:auto;font-size:12px;opacity:.8"></div>
+    </div>
+    <div class="row">
+      <button id="mh3-cancel" class="chip btn" data-mh3cancel>Abbrechen</button>
+      <button id="mh3-start" class="chip play" data-mh3start>Starten</button>
+    </div>
+  </div>
+</div>
+
 <div id="pal" class="hide">
   <div class="palbox">
     <input id="pal-q" placeholder="Seite, Modpack oder Befehl suchen…" autocomplete="off" spellcheck="false">
@@ -153,6 +185,7 @@
 <script src="fonts.js"></script>
 <script src="i18n.js"></script>
 <script src="accounts.js"></script>
+<script src="update.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

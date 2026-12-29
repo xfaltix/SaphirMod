@@ -87,6 +87,112 @@ const ago = t => {
   return d < 1 ? 'Heute gespielt' : d === 1 ? 'Gestern gespielt' : `Vor ${d} Tagen gespielt`;
 };
 const byId = id => insts.find(i => i.id === id);
+const isMh3 = i => !!i && (String(i.name || '').toLowerCase().includes('mh3') || String(i.id || '').toLowerCase().includes('mh3'));
+
+let mh3Updating = false;
+let mh3Listening = false;
+
+function openMh3Modal(instId) {
+  const m = $('#mh3modal');
+  if (!m) return;
+  // reset
+  const bar = $('#mh3-bar');
+  const status = $('#mh3-status');
+  const log = $('#mh3-log');
+  const prog = $('#mh3-progress');
+  if (bar) bar.style.width = '0%';
+  if (status) status.textContent = 'Bereit.';
+  if (log) log.innerHTML = '';
+  if (prog) prog.classList.add('hide');
+  // store instId
+  m.dataset.inst = instId;
+  // variant default highend
+  document.querySelectorAll('#mh3-variant button').forEach(b => b.classList.toggle('on', b.dataset.mh3variant === 'highend'));
+  const startBtn = $('#mh3-start');
+  const cancelBtn = $('#mh3-cancel');
+  if (startBtn) startBtn.disabled = false;
+  if (cancelBtn) cancelBtn.textContent = 'Abbrechen';
+  showEl(m);
+}
+
+async function startMh3Update() {
+  const m = $('#mh3modal');
+  if (!m || mh3Updating) return;
+  const instId = m.dataset.inst;
+  if (!instId) {
+    const st = $('#mh3-status');
+    if (st) st.textContent = 'Kein Modpack gewählt. Bitte das MH3-Modpack öffnen und dort „MH3 updaten“ klicken.';
+    toast('Kein Modpack gewählt', 'error');
+    return;
+  }
+  const variantBtn = document.querySelector('#mh3-variant button.on');
+  const variant = variantBtn ? variantBtn.dataset.mh3variant : 'highend';
+  const bar = $('#mh3-bar');
+  const status = $('#mh3-status');
+  const log = $('#mh3-log');
+  const prog = $('#mh3-progress');
+  if (prog) prog.classList.remove('hide');
+  if (status) status.textContent = 'Starte…';
+  if (log) log.innerHTML = '';
+  mh3Updating = true;
+  const startBtn = $('#mh3-start');
+  if (startBtn) startBtn.disabled = true;
+
+  // Fortschritts-Events nur einmal registrieren (sonst stapeln sich Listener bei jedem Start)
+  if (!mh3Listening) {
+    mh3Listening = true;
+    api.onMh3UpdateEvent(ev => {
+      if (!ev) return;
+      const st = $('#mh3-status'), lg = $('#mh3-log'), br = $('#mh3-bar');
+      if (ev.type === 'status' && ev.text) {
+        if (st) st.textContent = ev.text;
+      } else if (ev.type === 'log' && ev.text) {
+        if (lg) {
+          const div = document.createElement('div');
+          div.textContent = ev.text;
+          lg.appendChild(div);
+          lg.scrollTop = lg.scrollHeight;
+        }
+      } else if (ev.type === 'progress' && typeof ev.value === 'number') {
+        if (br) br.style.width = Math.min(100, Math.max(0, ev.value)) + '%';
+      }
+    });
+  }
+
+  try {
+    const res = await api.mh3UpdateStart({ instId, variant });
+    if (res && res.ok) {
+      if (bar) bar.style.width = '100%';
+      if (status) status.textContent = 'Fertig. Minecraft kann gestartet werden.';
+      toast('MH3 aktualisiert', 'ok');
+    } else if (res && res.cancelled) {
+      if (status) status.textContent = 'Abgebrochen.';
+      toast('Abgebrochen', 'warn');
+    } else {
+      const msg = (res && res.error) ? res.error : 'Fehler beim Update';
+      if (status) status.textContent = msg;
+      toast(msg, 'error');
+    }
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    if (status) status.textContent = msg;
+    toast(msg, 'error');
+  } finally {
+    mh3Updating = false;
+    if (startBtn) startBtn.disabled = false;
+  }
+}
+
+function cancelMh3Update() {
+  if (mh3Updating) {
+    api.mh3UpdateCancel();
+    const status = $('#mh3-status');
+    if (status) status.textContent = 'Abbrechen…';
+  } else {
+    hideEl($('#mh3modal'));
+  }
+}
+
 const fmtTime = ms => {
   const m = Math.round(ms / 6e4);
   return m < 1 ? '< 1 Min' : m < 60 ? m + ' Min' : Math.floor(m / 60) + ' Std' + (m % 60 ? ' ' + (m % 60) + ' Min' : '');
@@ -487,7 +593,8 @@ async function renderInst() {
       <button class="chip btn${i.fav ? ' fav-on' : ''}" data-fav="${esc(i.id)}" title="Als Favorit markieren">${ICON.star}Favorit</button>
       <button class="chip danger" data-kill="${esc(i.id)}" hidden title="Minecraft sofort beenden">Beenden</button>
       <button class="chip btn" data-restart="${esc(i.id)}" hidden title="Beenden und neu starten">Neustart</button>
-      <button class="chip play" data-play="${esc(i.id)}">Spielen</button></div>
+      <button class="chip play" data-play="${esc(i.id)}">Spielen</button>
+      ${isMh3(i) ? `<button class="chip btn" data-mh3update="${esc(i.id)}" title="Mods und FancyMenu von mods.lachscloud.de synchronisieren">MH3 updaten</button>` : ''}</div>
     <div class="toolbar" style="margin-top:18px"><div class="seg">
       <button class="${itab === 'content' ? 'on' : ''}" data-itab="content">Inhalt</button>
       <button class="${itab === 'worlds' ? 'on' : ''}" data-itab="worlds">Welten</button>
@@ -1416,7 +1523,7 @@ async function importPack() {
   }
 }
 
-const SEL = '[data-play],[data-qp],[data-h3fadd],[data-h3fopen],[data-go],[data-open],[data-new],[data-imp],[data-impcode],[data-implau],[data-add],[data-del],[data-rm],[data-dtype],[data-ikind],[data-act],[data-login],[data-logout],[data-folder],[data-detail],[data-vinst],[data-pclose],[data-url],[data-more],[data-cover],[data-uncover],[data-export],[data-check],[data-applyupd],[data-toggle],[data-move],[data-itab],[data-instfolder],[data-fav],[data-dup],[data-ddinst],[data-logopick],[data-logoclear],[data-dconnect],[data-kill],[data-restart],[data-spclose],[data-logwin],[data-statreset]';
+const SEL = '[data-play],[data-qp],[data-h3fadd],[data-h3fopen],[data-go],[data-open],[data-new],[data-imp],[data-impcode],[data-implau],[data-add],[data-del],[data-rm],[data-dtype],[data-ikind],[data-act],[data-login],[data-logout],[data-folder],[data-detail],[data-vinst],[data-pclose],[data-url],[data-more],[data-cover],[data-uncover],[data-export],[data-check],[data-applyupd],[data-toggle],[data-move],[data-itab],[data-instfolder],[data-fav],[data-dup],[data-ddinst],[data-logopick],[data-logoclear],[data-dconnect],[data-kill],[data-restart],[data-spclose],[data-logwin],[data-statreset],[data-mh3update],[data-mh3start],[data-mh3cancel],[data-mh3variant]';
 
 document.addEventListener('click', async e => {
   const t = e.target.closest(SEL);
@@ -1452,6 +1559,24 @@ document.addEventListener('click', async e => {
     if (d.fav) {
       e.stopPropagation();
       return toggleFav(d.fav);
+    }
+    if (has('mh3update')) {
+      e.stopPropagation();
+      openMh3Modal(d.mh3update);
+      return;
+    }
+    if (has('mh3variant')) {
+      e.stopPropagation();
+      document.querySelectorAll('#mh3-variant button').forEach(b => b.classList.toggle('on', b.dataset.mh3variant === d.mh3variant));
+      return;
+    }
+    if (has('mh3start')) {
+      e.stopPropagation();
+      return startMh3Update();
+    }
+    if (has('mh3cancel')) {
+      e.stopPropagation();
+      return cancelMh3Update();
     }
     if (has('dup')) {
       status('Dupliziere…');
@@ -1661,6 +1786,12 @@ async function init() {
   $('#pmodal').onclick = e => {
     if (e.target.id === 'pmodal') hideEl($('#pmodal'));
   };
+  $('#mh3modal').onclick = e => {
+    if (e.target.id === 'mh3modal' && !mh3Updating) hideEl($('#mh3modal'));
+  };
+  // Direktbindung als Absicherung (zusätzlich zur data-Delegation; startMh3Update ist gegen Doppelklicks gesichert)
+  $('#mh3-start').onclick = () => startMh3Update();
+  $('#mh3-cancel').onclick = () => cancelMh3Update();
   api.onStatus(status);
   bindLaunchRequests();
   api.onRunning(l => {
@@ -1679,7 +1810,7 @@ async function init() {
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      const modalOpen = ['#modal', '#pmodal', '#cmodal', '#rmodal', '#imodal'].some(q => $(q) && !$(q).classList.contains('hide'));
+      const modalOpen = ['#modal', '#pmodal', '#cmodal', '#rmodal', '#imodal', '#mh3modal'].some(q => $(q) && !$(q).classList.contains('hide'));
       if (modalOpen) return;
       if (k === 'n') {
         e.preventDefault();
@@ -1703,6 +1834,7 @@ async function init() {
     if (!$('#cmodal').classList.contains('hide')) return $('#c-no').click();
     if (!$('#imodal').classList.contains('hide')) return $('#i-cancel').click();
     if (!$('#pmodal').classList.contains('hide')) hideEl($('#pmodal'));
+    if (!$('#mh3modal').classList.contains('hide') && !mh3Updating) hideEl($('#mh3modal'));
     else if (detail && view === 'discover') closeDetail();
     else if (!$('#modal').classList.contains('hide')) hideEl($('#modal'));
     else if (spanel) closeSetPanel();

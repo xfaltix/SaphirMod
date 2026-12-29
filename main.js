@@ -13,6 +13,7 @@ const mcp = require('./mcp/connect')(require('electron').app);
 const makeLauncherImport = require('./launcherimport');
 const { Client } = require('minecraft-launcher-core');
 const { Auth } = require('msmc');
+const { install: mh3Install, Context: Mh3Context, Cancelled: Mh3Cancelled } = require('./mh3updater');
 
 const UA = { 'User-Agent': 'SaphirMod/1.0 (github.com/saphirmod)' };
 const API = 'https://api.modrinth.com/v2';
@@ -21,6 +22,7 @@ let win;
 let auth = null;
 let authAt = 0;
 let root, instRoot, instFile;
+let mh3Ctx = null;
 const running = new Set();
 const liveLogs = {};
 const procs = new Map();
@@ -86,33 +88,16 @@ const applyBase = b => {
 
 /* Instanzliste im Speicher halten: wird sehr oft gelesen (idir, getInst, …), aber selten geschrieben */
 let instCache = null;
-const writeAtomic = (file, data) => {
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, data);
-  if (fs.existsSync(file)) {
-    try {
-      JSON.parse(fs.readFileSync(file, 'utf8'));
-      fs.copyFileSync(file, file + '.bak');
-    } catch {}
-  }
-  fs.renameSync(tmp, file);
-};
-const readJson = file => {
-  for (const f of [file, file + '.bak']) {
-    try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
-  }
-  return null;
-};
 const loadInst = () => {
   if (!instCache) {
-    instCache = readJson(instFile);
+    try { instCache = JSON.parse(fs.readFileSync(instFile, 'utf8')); } catch { instCache = []; }
     if (!Array.isArray(instCache)) instCache = [];
   }
   return instCache.map(i => ({ ...i }));
 };
 const saveInst = l => {
   instCache = l.map(i => ({ ...i }));
-  writeAtomic(instFile, JSON.stringify(instCache));
+  fs.writeFileSync(instFile, JSON.stringify(instCache));
 };
 const instDir = id => path.join(instRoot, id);
 const addPlaytime = (id, ms) => saveInst(loadInst().map(i => (i.id === id ? { ...i, playtime: (i.playtime || 0) + ms } : i)));
@@ -129,9 +114,9 @@ const safe = (id, ...p) => {
 };
 const metaPath = id => path.join(instDir(id), 'saphirmod-mods.json');
 const readMeta = id => {
-  return readJson(metaPath(id)) || {};
+  try { return JSON.parse(fs.readFileSync(metaPath(id), 'utf8')); } catch { return {}; }
 };
-const writeMeta = (id, m) => writeAtomic(metaPath(id), JSON.stringify(m));
+const writeMeta = (id, m) => fs.writeFileSync(metaPath(id), JSON.stringify(m));
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pack';
 const send = (ch, d) => {
   if (win && !win.isDestroyed()) win.webContents.send(ch, d);
@@ -141,27 +126,21 @@ const hashFile = (p, alg) => crypto.createHash(alg).update(fs.readFileSync(p)).d
 const loadersFor = inst => (inst.loader === 'quilt' ? ['quilt', 'fabric'] : [inst.loader]);
 const LABEL = { fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' };
 
-const fetchRetry = async (url, opts, read, timeout) => {
-  for (let n = 1; ; n++) {
-    let status = 0;
-    try {
-      const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(timeout) });
-      status = r.status;
-      if (r.ok) return await read(r);
-      throw new Error('HTTP ' + status + ' bei ' + url);
-    } catch (e) {
-      if (n >= 3 || (status >= 400 && status < 500 && status !== 429)) throw e;
-      await new Promise(res => setTimeout(res, n * 1000));
-    }
-  }
+const getJson = async url => {
+  const r = await fetch(url, { headers: UA });
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' bei ' + url);
+  return r.json();
 };
-const getJson = url => fetchRetry(url, { headers: UA }, r => r.json(), 30000);
 const postJson = async (url, body) => {
-  const r = await fetch(url, { method: 'POST', headers: { ...UA, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+  const r = await fetch(url, { method: 'POST', headers: { ...UA, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 };
-const getBuffer = url => fetchRetry(url, { headers: UA }, async r => Buffer.from(await r.arrayBuffer()), 600000);
+const getBuffer = async url => {
+  const r = await fetch(url, { headers: UA });
+  if (!r.ok) throw new Error('Download fehlgeschlagen: ' + url);
+  return Buffer.from(await r.arrayBuffer());
+};
 const download = async (url, dest) => {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, await getBuffer(url));
@@ -554,9 +533,8 @@ async function importMrpack(buf, iconUrl) {
     const skipped = [];
     let next = 0;
     let done = 0;
-    let failed = null;
     await Promise.all(Array.from({ length: 6 }, async () => {
-      while (!failed && next < files.length) {
+      while (next < files.length) {
         const f = files[next++];
         const rel = String(f.path || '');
         const dest = path.resolve(dir, rel);
@@ -565,8 +543,7 @@ async function importMrpack(buf, iconUrl) {
         const urls = Array.isArray(f.downloads) ? f.downloads : [];
         const url = urls.find(u => { try { const x = new URL(u); return x.protocol === 'https:' && MR_HOSTS.includes(x.hostname); } catch { return false; } });
         if (!url) { skipped.push(`${rel}  (Download-Quelle nicht erlaubt: ${urls[0] ? String(urls[0]).slice(0, 80) : 'keine'})`); continue; }
-        const buf = await getBuffer(url).catch(e => { failed = e; });
-        if (failed) return;
+        const buf = await getBuffer(url);
         const h = f.hashes || {};
         const want512 = String(h.sha512 || '').toLowerCase();
         const want1 = String(h.sha1 || '').toLowerCase();
@@ -579,7 +556,6 @@ async function importMrpack(buf, iconUrl) {
         send('status', `Pack-Dateien ${++done}/${files.length}`);
       }
     }));
-    if (failed) throw failed;
     let entries = 0;
     let bytes = 0;
     for (const prefix of ['overrides/', 'client-overrides/']) {
@@ -643,7 +619,7 @@ const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settingsCache = null;
 const getSettings = () => {
   if (!settingsCache) {
-    settingsCache = { ...DEF, ...readJson(settingsFile()) };
+    try { settingsCache = { ...DEF, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { settingsCache = { ...DEF }; }
   }
   return { ...settingsCache };
 };
@@ -811,6 +787,16 @@ app.whenReady().then(() => {
   relinkAll();
   createWindow();
   presence();
+  // MCP-Configs (OpenCode, Claude, ...) mit dem aktuellen, stabilen App-Pfad aktualisieren,
+  // damit der MCP nach einem Neustart nicht disconnected (Pfad aendert sich bei AppImage-Mounts).
+  try {
+    const statuses = mcp.status();
+    for (const c of statuses) {
+      if (c.status === 'connected' || c.status === 'outdated') {
+        try { mcp.connect(c.id); } catch (e) { console.error('MCP auto-connect failed:', c.id, e); }
+      }
+    }
+  } catch (e) { console.error('MCP auto-connect failed:', e); }
 });
 app.on('before-quit', () => rpc.stop());
 app.on('window-all-closed', () => app.quit());
@@ -921,6 +907,69 @@ const showMain = () => {
   win.focus();
 };
 ipcMain.handle('sysInfo', () => ({ totalGB: os.totalmem() / 2 ** 30, version: app.getVersion() }));
+
+/* App-Update: offizielles GitHub-Release prüfen, passende Datei laden und installieren */
+const GH_REPO = 'xfaltix/SaphirMod';
+const cmpVer = (a, b) => {
+  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d; }
+  return 0;
+};
+let appUpdateInfo = null;
+const checkAppUpdate = async () => {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/releases/latest`, { headers: { ...UA, Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return null;
+    const rel = await r.json();
+    const version = String(rel.tag_name || '').replace(/^v/, '');
+    const current = app.getVersion();
+    if (!version || cmpVer(version, current) <= 0) return null;
+    const pick = process.platform === 'win32' ? /\.exe$/i : process.platform === 'linux' ? /\.AppImage$/i : /\.dmg$/i;
+    const asset = (rel.assets || []).find(a => pick.test(a.name)) || null;
+    appUpdateInfo = { version, current, url: rel.html_url, notes: String(rel.body || '').slice(0, 400), asset: asset ? { name: asset.name, url: asset.browser_download_url, size: asset.size } : null };
+    return appUpdateInfo;
+  } catch { return null; }
+};
+ipcMain.handle('appUpdate:check', async () => {
+  const info = await checkAppUpdate();
+  return info ? { available: true, ...info } : { available: false, version: app.getVersion() };
+});
+ipcMain.handle('appUpdate:install', async () => {
+  const info = appUpdateInfo || await checkAppUpdate();
+  if (!info) return { ok: false, error: 'Keine neue Version verfügbar.' };
+  if (!info.asset) { await shell.openExternal(info.url); return { ok: true, opened: 'release' }; }
+  const destDir = path.join(app.getPath('downloads'), 'SaphirMod-Update');
+  fs.mkdirSync(destDir, { recursive: true });
+  const dest = path.join(destDir, info.asset.name);
+  const res = await fetch(info.asset.url, { headers: UA, signal: AbortSignal.timeout(10 * 60 * 1000) });
+  if (!res.ok || !res.body) throw new Error('Download fehlgeschlagen (HTTP ' + res.status + ')');
+  const total = +res.headers.get('content-length') || info.asset.size || 0;
+  const ws = fs.createWriteStream(dest);
+  let done = 0, last = -1;
+  for await (const chunk of res.body) {
+    ws.write(chunk);
+    done += chunk.length;
+    const p = total ? Math.round(done / total * 100) : 0;
+    if (p !== last) { last = p; send('appUpdate:progress', { pct: p, done, total }); }
+  }
+  await new Promise((ok, bad) => { ws.once('error', bad); ws.end(ok); });
+  send('appUpdate:progress', { pct: 100, done, total });
+  if (process.platform === 'win32') {
+    spawn(dest, [], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => app.quit(), 800);
+    return { ok: true, restarted: true };
+  }
+  if (process.platform === 'linux' && process.env.APPIMAGE && fs.existsSync(process.env.APPIMAGE)) {
+    const script = path.join(destDir, 'apply-update.sh');
+    fs.writeFileSync(script, '#!/bin/sh\nsleep 2\ncp "$UPD_DL" "$UPD_TARGET.new" && mv "$UPD_TARGET.new" "$UPD_TARGET" && chmod +x "$UPD_TARGET"\nnohup "$UPD_TARGET" >/dev/null 2>&1 &\n');
+    spawn('sh', [script], { detached: true, stdio: 'ignore', env: { ...process.env, UPD_DL: dest, UPD_TARGET: process.env.APPIMAGE } }).unref();
+    setTimeout(() => app.quit(), 800);
+    return { ok: true, restarted: true };
+  }
+  await shell.openExternal(info.url);
+  return { ok: true, opened: 'release', file: dest };
+});
 ipcMain.handle('openUrl', (_, u) => (/^https:\/\//.test(u) ? shell.openExternal(u) : null));
 ipcMain.handle('versions', async () => {
   const m = await getJson('https://launchermeta.mojang.com/mc/game/version_manifest_v2.json');
@@ -953,7 +1002,6 @@ ipcMain.handle('focus', () => {
 });
 ipcMain.handle('deleteInstance', (_, id) => {
   idir(id);
-  if (running.has(id)) throw new Error('Bitte zuerst Minecraft beenden');
   const list = loadInst();
   for (const n of SHARE) {
     const u = usersOf(list, id, n);
@@ -1194,7 +1242,7 @@ ipcMain.handle('project', async (_, { id, type, instId }) => {
   };
 });
 
-ipcMain.handle('installed', (_, { instId, kind, world }) => {
+ipcMain.handle('installed', async (_, { instId, kind, world }) => {
   const meta = Object.values(readMeta(instId));
   const dirs = kind === 'datapack'
     ? (world ? [relDir(kind, world)] : worldsOf(instId).map(w => relDir(kind, w)))
@@ -1222,6 +1270,52 @@ ipcMain.handle('installed', (_, { instId, kind, world }) => {
         mtime: st.mtimeMs,
         size: st.size
       });
+    }
+  }
+  /* Mods ohne Icon/Metadaten (z. B. aus Prism importiert): per Datei-Hash bei Modrinth nachschlagen,
+     Icon/Titel/Beschreibung holen und in saphirmod-mods.json speichern */
+  if (kind === 'mod') {
+    const missing = items.filter(i => !i.icon && !i.projectId && !(byFile.get(i.dir + '|' + i.file) || {}).nomatch);
+    if (missing.length) {
+      try {
+        const hashes = {};
+        for (const it of missing) {
+          try { hashes[hashFile(path.join(idir(instId), it.dir, it.file), 'sha1')] = it; } catch {}
+        }
+        const list = Object.keys(hashes);
+        if (list.length) {
+          const vers = await postJson(`${API}/version_files`, { hashes: list, algorithm: 'sha1' });
+          const projIds = [...new Set(Object.values(vers || {}).map(v => v.project_id).filter(Boolean))];
+          const projects = {};
+          for (let n = 0; n < projIds.length; n += 50) {
+            const ps = await getJson(`${API}/projects?ids=${enc(projIds.slice(n, n + 50))}`).catch(() => []);
+            for (const p of ps || []) projects[p.id] = p;
+          }
+          const all = readMeta(instId);
+          let changed = false;
+          for (const [h, v] of Object.entries(vers || {})) {
+            const it = hashes[h];
+            if (!it || !v.project_id) continue;
+            const p = projects[v.project_id];
+            if (!p) continue;
+            all[`${p.id}|${it.dir}`] = { title: p.title, description: p.description || '', icon: p.icon_url || null, author: '', id: p.id, file: it.file, dir: it.dir, versionId: v.id };
+            it.title = p.title;
+            if (p.description) it.description = p.description;
+            it.icon = p.icon_url || it.icon;
+            it.projectId = p.id;
+            changed = true;
+          }
+          /* Nicht bei Modrinth gefunden: merken, damit nicht bei jedem Öffnen erneut gesucht wird */
+          for (const it of missing) {
+            if (it.icon || it.projectId) continue;
+            if (!Object.values(all).some(x => x.file === it.file && (x.dir || 'mods') === it.dir)) {
+              all[`${it.file}|${it.dir}`] = { title: it.title, description: it.description, icon: null, author: '', id: '', file: it.file, dir: it.dir, nomatch: true };
+              changed = true;
+            }
+          }
+          if (changed) writeMeta(instId, all);
+        }
+      } catch {}
     }
   }
   return { ids: items.filter(i => i.projectId).map(i => i.projectId), items };
@@ -1335,6 +1429,26 @@ ipcMain.handle('updateInstance', (_, { id, patch }) => {
   return true;
 });
 ipcMain.handle('openInstFolder', (_, id) => shell.openPath(idir(id)));
+
+// MH3-Update: Mods direkt von mods.lachscloud.de synchronisieren (wie MH3-Installer)
+ipcMain.handle('mh3:update:start', async (_e, { instId, variant }) => {
+  if (mh3Ctx) return { ok: false, error: 'Ein MH3-Update läuft bereits.' };
+  const v = (variant === 'lowend' || variant === 'highend') ? variant : 'highend';
+  const modsDir = path.join(idir(instId), 'mods');
+  const ctx = new Mh3Context();
+  mh3Ctx = ctx;
+  const emit = (ev) => { if (win && !win.isDestroyed()) win.webContents.send('mh3:update:event', ev); };
+  try {
+    await mh3Install({ modsDir, variant: v }, ctx, emit);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof Mh3Cancelled || ctx.cancelled) return { ok: false, cancelled: true, error: 'Abgebrochen.' };
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  } finally {
+    if (mh3Ctx === ctx) mh3Ctx = null;
+  }
+});
+ipcMain.on('mh3:update:cancel', () => { if (mh3Ctx) mh3Ctx.cancel(); });
 ipcMain.handle('getSettings', () => getSettings());
 ipcMain.handle('setSettings', (_, s) => {
   const n = { ...getSettings(), ...s };
@@ -1346,7 +1460,7 @@ ipcMain.handle('setSettings', (_, s) => {
   n.snapKeep = Math.min(20, Math.max(1, Math.round(+n.snapKeep) || 5));
   if ('logTop' in s) for (const w of logWins.values()) if (!w.isDestroyed()) w.setAlwaysOnTop(!!n.logTop);
   if (typeof n.cfKey === 'string') n.cfKey = cf.cleanKey(n.cfKey);
-  writeAtomic(settingsFile(), JSON.stringify(n));
+  fs.writeFileSync(settingsFile(), JSON.stringify(n));
   settingsCache = n;
   presence();
   return { ...n };
@@ -1365,7 +1479,6 @@ ipcMain.handle('moveFolder', async () => {
   const target = path.resolve(r.filePaths[0], 'SaphirMod');
   if (target === oldBase) return null;
   if (target.startsWith(oldBase + path.sep) || oldBase.startsWith(target + path.sep)) throw new Error('Zielordner darf nicht im alten Ordner liegen');
-  if (app.isPackaged && (target + path.sep).startsWith(path.dirname(process.execPath) + path.sep)) throw new Error('Zielordner darf nicht im Installationsordner liegen, da Updates ihn löschen');
   const names = ['minecraft', 'instances', 'backups', 'snapshots'];
   for (const n of names) {
     const dst = path.join(target, n);
@@ -1373,33 +1486,22 @@ ipcMain.handle('moveFolder', async () => {
   }
   fs.mkdirSync(target, { recursive: true });
   send('status', 'Verschiebe Dateien…');
-  const renamed = [];
-  const copied = [];
-  try {
-    for (const n of names) {
-      const src = path.join(oldBase, n);
-      const dst = path.join(target, n);
-      if (!fs.existsSync(src)) continue;
-      try {
-        await fs.promises.rename(src, dst);
-        renamed.push(n);
-      } catch {
-        copied.push(n);
-        await fs.promises.cp(src, dst, { recursive: true });
-      }
+  for (const n of names) {
+    const src = path.join(oldBase, n);
+    const dst = path.join(target, n);
+    if (!fs.existsSync(src)) continue;
+    try {
+      await fs.promises.rename(src, dst);
+    } catch {
+      await fs.promises.cp(src, dst, { recursive: true });
+      await fs.promises.rm(src, { recursive: true, force: true });
     }
-  } catch (e) {
-    for (const n of renamed) await fs.promises.rename(path.join(target, n), path.join(oldBase, n)).catch(() => {});
-    for (const n of copied) await fs.promises.rm(path.join(target, n), { recursive: true, force: true }).catch(() => {});
-    relinkAll();
-    throw new Error('Verschieben fehlgeschlagen: ' + e.message);
   }
   fs.writeFileSync(locFile(), JSON.stringify({ dir: target }));
   applyBase(target);
   fs.mkdirSync(root, { recursive: true });
   fs.mkdirSync(instRoot, { recursive: true });
   relinkAll();
-  for (const n of copied) await fs.promises.rm(path.join(oldBase, n), { recursive: true, force: true }).catch(() => {});
   return target;
 });
 ipcMain.handle('running', () => [...running]);
@@ -1430,7 +1532,18 @@ ipcMain.handle('killAll', () => {
 
 ipcMain.handle('login', async () => {
   try {
-    return await finishAuth(await new Auth('select_account').launch('electron'));
+    const a = new Auth('select_account');
+    return await new Promise((resolve, reject) => {
+      a.setServer(async xbox => {
+        try {
+          const name = await finishAuth(xbox);
+          resolve(name);
+        } catch (e) { reject(e); }
+        finally { try { a.app.close(); } catch {} }
+      }).then(info => {
+        shell.openExternal(info.link);
+      }).catch(reject);
+    });
   } finally {
     refocus();
   }

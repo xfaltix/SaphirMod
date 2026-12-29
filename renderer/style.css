@@ -210,9 +210,9 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 5px rgba(
 .sw.on{border-color:#fff}
 
 /* ───────── Dialoge ───────── */
-#modal,#pmodal,#cmodal,#rmodal,#imodal{position:fixed;inset:0;background:rgba(4,9,24,.7);display:grid;place-items:center;z-index:10;animation:fade .2s}
+#modal,#pmodal,#cmodal,#rmodal,#imodal,#mh3modal{position:fixed;inset:0;background:rgba(4,9,24,.7);display:grid;place-items:center;z-index:10;animation:fade .2s}
 #pmodal{z-index:11}#cmodal{z-index:12}
-#modal.hide,#pmodal.hide,#cmodal.hide,#rmodal.hide,#imodal.hide,#pal.hide{display:none}
+#modal.hide,#pmodal.hide,#cmodal.hide,#rmodal.hide,#imodal.hide,#mh3modal.hide,#mh3-progress.hide,#pal.hide{display:none}
 #modal.closing,#pmodal.closing,#cmodal.closing,#rmodal.closing,#imodal.closing,#pal.closing{animation:fadeout .16s forwards}
 .dlg{width:380px;max-width:94vw;background:linear-gradient(180deg,#14234d,#0a1127);border:1px solid var(--line);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:14px;box-shadow:0 20px 50px rgba(0,0,0,.5);animation:pop .28s var(--ease)}
 .closing .dlg,.closing .palbox{animation:popout .16s forwards}
@@ -482,7 +482,7 @@ header .chip.sm{max-width:200px}
 @keyframes pop{from{opacity:0;transform:translateY(14px) scale(.9)}to{opacity:1;transform:none}}
 @keyframes popout{to{opacity:0;transform:translateY(8px) scale(.96)}}
 .dlg,.palbox{animation:pop .42s var(--spring)}
-#modal,#pmodal,#cmodal,#rmodal,#imodal,#pal{backdrop-filter:blur(7px)}
+#modal,#pmodal,#cmodal,#rmodal,#imodal,#mh3modal,#pal{backdrop-filter:blur(7px)}
 .menu{transform-origin:top left;animation:menuin .22s var(--spring)}
 @keyframes menuin{from{opacity:0;transform:scale(.9) translateY(-6px)}to{opacity:1;transform:none}}
 .menu .mi{animation:miin .26s var(--ease) both;animation-delay:calc(var(--n,0)*16ms)}
@@ -1795,3 +1795,19 @@ html.v5 .chip,html.v5 .search{border-radius:10px}
 html.userfont body,html.userfont body *:not(code,code *,.hookin,[data-font],[data-font] *){font-family:var(--uf)!important}
 .fontbtn.on{border-color:var(--accl);background:rgba(var(--acc-rgb),.3)}
 .set.col:has(.fontbtn) .ctl{display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:none;justify-content:flex-start}
+/* App-Update-Button + Popup (nur sichtbar, wenn eine neue Version verfügbar ist) */
+.app>header{z-index:60}
+#updwrap{position:relative;display:inline-flex}
+#updbtn{position:relative}
+#updbtn.hide,#updpop.hide,.upd-barwrap.hide,.upd-notes.hide{display:none}
+.upddot{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 2px rgba(0,0,0,.3)}
+#updpop{position:absolute;top:calc(100% + 10px);right:0;width:280px;z-index:200;padding:14px;border-radius:14px;background:var(--pop-bg,#141926);border:1px solid var(--line2,rgba(255,255,255,.16));box-shadow:0 18px 50px rgba(0,0,0,.5);color:var(--txt);text-align:left}
+.upd-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.upd-head b{font-size:14px}
+.upd-head span{color:#4ade80;font-weight:700;font-size:14px}
+.upd-cur,.upd-txt{margin:6px 0 0;font-size:12px;color:var(--mut)}
+.upd-notes{margin:8px 0 0;font-size:12px;color:var(--mut);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.upd-barwrap{height:8px;margin-top:10px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}
+#upd-bar{height:100%;width:0%;background:#4ade80;transition:width .2s}
+.upd-row{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+html.v2 #updbtn{border-radius:50%}

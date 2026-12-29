@@ -1,2 +1,1 @@
-npm ci
-npm run dist:win
+npm run dist

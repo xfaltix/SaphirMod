@@ -8,16 +8,33 @@ module.exports = app => {
   const home = () => os.homedir();
   const appData = () => app.getPath('appData');
 
-  const entry = () => ({
-    command: process.execPath,
-    args: [path.join(__dirname, 'server.js').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')],
-    env: {
-      ELECTRON_RUN_AS_NODE: '1',
-      SAPHIRMOD_DATA: app.getPath('userData'),
-      SAPHIRMOD_EXE: process.execPath,
-      ...(app.isPackaged ? {} : { SAPHIRMOD_APP: app.getAppPath() })
-    }
-  });
+  const entry = () => {
+    // Stabiler Speicherort fuer server.js - unabhaengig vom AppImage-Mount (/tmp/.mount_*),
+    // der nach jedem Neustart einen anderen Pfad hat und den MCP sonst disconnected.
+    const stableServer = path.join(app.getPath('userData'), 'mcp', 'server.js');
+    try {
+      const src = path.join(__dirname, 'server.js').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+      fs.mkdirSync(path.dirname(stableServer), { recursive: true });
+      if (!fs.existsSync(stableServer) || fs.statSync(src).mtimeMs > fs.statSync(stableServer).mtimeMs) {
+        fs.copyFileSync(src, stableServer);
+      }
+    } catch (e) { /* fallback to source path below */ }
+    const serverPath = fs.existsSync(stableServer)
+      ? stableServer
+      : path.join(__dirname, 'server.js').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+    // AppImage setzt APPIMAGE auf den echten, stabilen Dateipfad der .AppImage.
+    const appPath = process.env.APPIMAGE || process.execPath;
+    return {
+      command: appPath,
+      args: [serverPath],
+      env: {
+        ELECTRON_RUN_AS_NODE: '1',
+        SAPHIRMOD_DATA: app.getPath('userData'),
+        SAPHIRMOD_EXE: appPath,
+        ...(app.isPackaged ? {} : { SAPHIRMOD_APP: app.getAppPath() })
+      }
+    };
+  };
 
   const exists = p => fs.existsSync(p);
   const text = file => (exists(file) ? fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '') : '');
